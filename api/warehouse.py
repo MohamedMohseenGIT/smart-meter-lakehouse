@@ -1,0 +1,76 @@
+"""Hop 3 of the request: the API (our backend) talks to the Databricks SQL Warehouse.
+
+The backend is the only place that holds the Databricks credentials. The browser never sees them.
+Every query is timed and logged, so you can match a log line to an entry in Databricks Query History.
+"""
+import logging
+import os
+import random
+import re
+import time
+from datetime import date, timedelta
+
+log = logging.getLogger("meter-api")
+
+HOST = os.getenv("DATABRICKS_HOST", "").replace("https://", "").rstrip("/")
+HTTP_PATH = os.getenv("DATABRICKS_HTTP_PATH", "")
+TOKEN = os.getenv("DATABRICKS_TOKEN", "")
+GOLD_TABLE = os.getenv("GOLD_TABLE", "workspace.sm_gold.fact_daily_consumption")
+
+# Table names cannot be bound as SQL parameters, so the configured name is validated instead.
+# Values that come from the user (meter_id, dates) are ALWAYS passed as parameters (no SQL injection).
+if not re.fullmatch(r"[A-Za-z0-9_]+\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+", GOLD_TABLE):
+    raise ValueError(f"GOLD_TABLE must be catalog.schema.table, got {GOLD_TABLE!r}")
+
+# Demo mode lets the app run before you have created a token: it returns fake rows, clearly labelled.
+DEMO_MODE = not (HOST and HTTP_PATH and TOKEN)
+
+
+def run_query(sql_text: str, params: dict, request_id: str) -> dict:
+    """Run one parameterised SELECT and return rows plus a trace of what happened."""
+    if DEMO_MODE:
+        return _fake_result(sql_text, params)
+
+    from databricks import sql  # imported lazily so demo mode needs no connector
+
+    t0 = time.perf_counter()
+    # A new connection per request keeps the code simple. A real service keeps a pool (see INTERVIEW.md).
+    with sql.connect(
+        server_hostname=HOST,
+        http_path=HTTP_PATH,
+        access_token=TOKEN,
+        user_agent_entry="smart-meter-api-poc",          # shows up as the client in Query History
+    ) as conn:
+        connect_ms = (time.perf_counter() - t0) * 1000
+        with conn.cursor() as cur:
+            t1 = time.perf_counter()
+            # query_tags are stored with the statement, so Query History can be filtered by app/request.
+            cur.execute(sql_text, params, query_tags={"app": "meter-api", "request_id": request_id})
+            cols = [c[0] for c in cur.description]
+            rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+            query_ms = (time.perf_counter() - t1) * 1000
+            statement_id = cur.query_id
+
+    log.info("[%s] warehouse statement_id=%s rows=%d connect=%.0fms query=%.0fms",
+             request_id, statement_id, len(rows), connect_ms, query_ms)
+    return {"rows": rows, "source": "sql_warehouse", "statement_id": statement_id,
+            "connect_ms": round(connect_ms), "query_ms": round(query_ms)}
+
+
+def _fake_result(sql_text: str, params: dict) -> dict:
+    time.sleep(0.05)
+    if "DISTINCT meter_id" in sql_text:
+        rows = [{"meter_id": f"M{i:06d}"} for i in range(1, 11)]
+    else:
+        rng = random.Random(params.get("meter_id", ""))
+        end = date.today() - timedelta(days=1)
+        rows = []
+        limit = int(re.search(r"LIMIT (\d+)", sql_text).group(1))
+        for i in range(limit - 1, -1, -1):
+            imp = round(rng.uniform(6, 14), 3)
+            exp = round(rng.uniform(0, 4), 3)
+            rows.append({"meter_id": params.get("meter_id"), "reading_date": end - timedelta(days=i),
+                         "kwh_import": imp, "kwh_export": exp, "net_kwh": round(imp - exp, 3),
+                         "energy_cost_eur": round(imp * 0.31, 2), "completeness_pct": 100.0})
+    return {"rows": rows, "source": "demo (no .env yet, fake data)", "statement_id": None,
+            "connect_ms": 0, "query_ms": 50}

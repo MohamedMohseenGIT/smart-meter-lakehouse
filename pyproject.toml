@@ -47,3 +47,5 @@ ignore = ["UP006", "UP007", "UP035"]
 "notebooks/*" = ["F821", "E402", "I001"]
 "src/pipelines/*" = ["F821", "E402"]
 "tests/*" = ["E402"]
+# FastAPI declares parameters as Query()/Path() defaults by design; load_dotenv must run before imports.
+"api/*" = ["B008", "E402"]

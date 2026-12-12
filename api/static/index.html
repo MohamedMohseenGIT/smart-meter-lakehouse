@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Smart-meter API: see every hop</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: light; --surface-1:#fff; --surface-2:#f5f5f4; --border:#e2e2e0;
+          --text-primary:#191919; --text-secondary:#666; --series-1:#257de0; --accent:#257de0; --bad:#c0392b; }
+  @media (prefers-color-scheme: dark) {
+    :root { color-scheme: dark; --surface-1:#191919; --surface-2:#232322; --border:#3a3a38;
+            --text-primary:#efefef; --text-secondary:#9c9c9c; --series-1:#338ced; --accent:#338ced; --bad:#ff6b5b; }
+  }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 980px; padding: 24px;
+         background: var(--surface-1); color: var(--text-primary); }
+  h1 { font-size: 22px; margin: 0 0 4px } h2 { font-size: 15px; margin: 24px 0 8px }
+  .muted { color: var(--text-secondary) }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+  select, input, button { font: inherit; padding: 6px 10px; border: 1px solid var(--border);
+         border-radius: 6px; background: var(--surface-1); color: var(--text-primary) }
+  button { background: var(--accent); color: #fff; border: 0; cursor: pointer; font-weight: 600 }
+  pre { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px;
+        overflow: auto; font-size: 12.5px; margin: 0 }
+  .hops { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 8px }
+  .hop { border: 1px solid var(--border); border-radius: 8px; padding: 8px; font-size: 13px;
+         background: var(--surface-2); transition: border-color .2s }
+  .hop b { display: block } .hop span { color: var(--text-secondary); font-size: 12px }
+  .hop.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent) }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+  #chart { position: relative } #tip { position: absolute; pointer-events: none; display: none;
+         background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px;
+         padding: 4px 8px; font-size: 12px; white-space: nowrap }
+  .err { color: var(--bad) }
+  @media (max-width: 720px) { .hops, .grid2 { grid-template-columns: 1fr } }
+</style>
+</head>
+<body>
+<h1>Smart-meter serving API</h1>
+<div class="muted">This page is the <b>client</b>. It calls the FastAPI <b>server</b>, which queries the gold
+Delta table through a Databricks SQL Warehouse. Interactive API docs: <a href="/docs">/docs</a></div>
+
+<h2>1. Ask for data</h2>
+<div class="row">
+  <label>Meter <select id="meter"><option>M000001</option></select></label>
+  <label>Days <input id="limit" type="number" value="30" min="1" max="366" style="width:70px"></label>
+  <label>X-API-Key <input id="key" placeholder="only if API_KEY is set" style="width:170px"></label>
+  <button id="go">Call the API</button>
+  <span id="status" class="muted"></span>
+</div>
+
+<h2>2. The request travels through these hops</h2>
+<div class="hops">
+  <div class="hop" id="h1"><b>① Browser</b><span>builds the URL and sends GET</span></div>
+  <div class="hop" id="h2"><b>② FastAPI</b><span>validates, logs, checks cache</span></div>
+  <div class="hop" id="h3"><b>③ SQL Warehouse</b><span id="h3t">runs the parameterised SQL</span></div>
+  <div class="hop" id="h4"><b>④ Delta table</b><span id="h4t">gold.fact_daily_consumption</span></div>
+  <div class="hop" id="h5"><b>⑤ Back as JSON</b><span id="h5t">status code + body</span></div>
+</div>
+
+<h2>3. The same call from a terminal</h2>
+<pre id="curl"></pre>
+
+<h2>4. Daily kWh imported</h2>
+<div id="chart"><svg id="svg" width="100%" height="240" role="img" aria-label="Daily kWh imported"></svg><div id="tip"></div></div>
+
+<div class="grid2">
+  <div><h2>5. Trace (what the server did)</h2><pre id="trace">Click "Call the API".</pre></div>
+  <div><h2>6. Raw JSON response</h2><pre id="raw" style="max-height:340px"></pre></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+function url() { return `/meters/${$('meter').value}/daily-usage?limit=${$('limit').value}`; }
+function showCurl() {
+  const key = $('key').value ? ` \\\n  -H "X-API-Key: ${$('key').value}"` : '';
+  $('curl').textContent = `curl -i "${location.origin}${url()}"${key}`;
+}
+
+async function loadMeters() {
+  const headers = $('key').value ? {'X-API-Key': $('key').value} : {};
+  const r = await fetch('/meters', {headers});
+  if (!r.ok) return;
+  const body = await r.json();
+  $('meter').innerHTML = body.meters.map(m => `<option>${m}</option>`).join('');
+  showCurl();
+}
+
+async function call() {
+  document.querySelectorAll('.hop').forEach(h => h.classList.remove('on'));
+  $('status').textContent = 'calling…'; $('status').className = 'muted';
+  $('h1').classList.add('on'); await wait(250); $('h2').classList.add('on');
+  const t0 = performance.now();
+  const headers = $('key').value ? {'X-API-Key': $('key').value} : {};
+  const res = await fetch(url(), {headers});
+  const ms = Math.round(performance.now() - t0);
+  const body = await res.json();
+  const tr = body.trace || {};
+  if (tr.cache !== 'HIT') { $('h3').classList.add('on'); await wait(150); $('h4').classList.add('on'); }
+  $('h3t').textContent = tr.cache === 'HIT' ? 'skipped (cache hit)' : `${tr.source} · ${tr.query_ms} ms`;
+  await wait(150); $('h5').classList.add('on');
+  $('h5t').textContent = `HTTP ${res.status} · ${ms} ms round trip`;
+  $('status').textContent = `HTTP ${res.status} ${res.statusText} in ${ms} ms`;
+  $('status').className = res.ok ? 'muted' : 'err';
+  $('raw').textContent = JSON.stringify(body, null, 2);
+  $('trace').textContent = res.ok ? [
+    `request_id    ${tr.request_id}   (same id in the server log + X-Request-ID header)`,
+    `source        ${tr.source}`, `cache         ${tr.cache}`,
+    `connect_ms    ${tr.connect_ms}`, `query_ms      ${tr.query_ms}`,
+    `statement_id  ${tr.statement_id ?? '-'}   (search this in Databricks Query History)`,
+    ``, `SQL sent to the warehouse:`, tr.sql, ``, `bound parameters: ${JSON.stringify(tr.params)}`
+  ].join('\n') : JSON.stringify(body, null, 2);
+  draw(res.ok ? body.data : []);
+}
+
+function draw(rows) {
+  const svg = $('svg'), W = svg.clientWidth, H = 240, m = {l: 40, r: 8, t: 10, b: 24};
+  svg.innerHTML = '';
+  if (!rows.length) return;
+  const max = Math.max(...rows.map(r => r.kwh_import)) * 1.1;
+  const bw = (W - m.l - m.r) / rows.length, y = v => H - m.b - (v / max) * (H - m.t - m.b);
+  let s = '';
+  for (let i = 0; i <= 4; i++) {           // recessive grid + y labels
+    const v = max * i / 4, yy = y(v);
+    s += `<line x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}" stroke="var(--border)"/>` +
+         `<text x="${m.l - 6}" y="${yy + 4}" text-anchor="end" font-size="11" fill="var(--text-secondary)">${v.toFixed(0)}</text>`;
+  }
+  rows.forEach((r, i) => {
+    const x = m.l + i * bw + 1, w = Math.max(1, bw - 2), top = y(r.kwh_import), h = H - m.b - top;
+    s += `<path d="M${x},${H - m.b} v${-(h - 4)} q0,-4 4,-4 h${w - 8} q4,0 4,4 v${h - 4} z" fill="var(--series-1)"/>` +
+         `<rect x="${m.l + i * bw}" y="${m.t}" width="${bw}" height="${H - m.t - m.b}" fill="transparent" data-i="${i}"/>`;
+  });
+  [0, rows.length - 1].forEach(i => s += `<text x="${m.l + i * bw + bw / 2}" y="${H - 6}" font-size="11"
+      text-anchor="${i ? 'end' : 'start'}" fill="var(--text-secondary)">${rows[i].reading_date}</text>`);
+  svg.innerHTML = s;
+  svg.onmousemove = e => {
+    const i = e.target.dataset && e.target.dataset.i; const tip = $('tip');
+    if (i === undefined) { tip.style.display = 'none'; return; }
+    const r = rows[i];
+    tip.innerHTML = `<b>${r.reading_date}</b><br>${r.kwh_import} kWh in · ${r.kwh_export} out · €${r.energy_cost_eur}`;
+    tip.style.display = 'block';
+    tip.style.left = Math.min(e.offsetX + 12, W - 200) + 'px'; tip.style.top = (e.offsetY - 40) + 'px';
+  };
+  svg.onmouseleave = () => $('tip').style.display = 'none';
+}
+
+$('go').onclick = call;
+['meter', 'limit', 'key'].forEach(id => $(id).oninput = showCurl);
+$('key').onchange = loadMeters;
+fetch('/health').then(r => r.json()).then(h => $('h4t').textContent = h.table + (h.mode === 'demo' ? ' (demo mode)' : ''));
+showCurl(); loadMeters();
+</script>
+</body>
+</html>
