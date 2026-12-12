@@ -96,7 +96,13 @@ def daily_usage(
     end: Optional[date] = Query(None, description="Last day, YYYY-MM-DD"),
     limit: int = Query(30, ge=1, le=366, description="Max days returned (most recent first)"),
 ):
-    """Daily kWh and cost for one meter, read from the gold Delta table."""
+    """Daily kWh and cost for one meter, read from the gold Delta table.
+
+    Errors: 422 = malformed input (FastAPI checks types/patterns), 400 = well-formed but breaks a business
+    rule (start after end), 404 = valid request but no rows for this meter.
+    """
+    if start and end and start > end:
+        raise HTTPException(status_code=400, detail=f"start ({start}) must be on or before end ({end})")
     where = ["meter_id = :meter_id"]
     params: dict = {"meter_id": meter_id}
     if start:

@@ -41,11 +41,18 @@ Delta table through a Databricks SQL Warehouse. Interactive API docs: <a href="/
 
 <h2>1. Ask for data</h2>
 <div class="row">
-  <label>Meter <select id="meter"><option>M000001</option></select></label>
-  <label>Days <input id="limit" type="number" value="30" min="1" max="366" style="width:70px"></label>
+  <label>Meter <input id="meter" list="meters" value="M000001" style="width:110px"><datalist id="meters"></datalist></label>
+  <label>Days <input id="limit" type="number" value="30" style="width:70px"></label>
+  <label>Start <input id="start" type="date"></label>
+  <label>End <input id="end" type="date"></label>
   <label>X-API-Key <input id="key" placeholder="only if API_KEY is set" style="width:170px"></label>
   <button id="go">Call the API</button>
   <span id="status" class="muted"></span>
+</div>
+
+<div class="muted" style="font-size:13px;margin-top:6px">
+  Try errors: meter <code>abc</code> or Days <code>5000</code> → <b>422</b> (malformed) ·
+  Start after End → <b>400</b> (breaks a rule) · meter <code>M999999</code> → <b>404</b> (no rows)
 </div>
 
 <h2>2. The request travels through these hops</h2>
@@ -72,7 +79,12 @@ Delta table through a Databricks SQL Warehouse. Interactive API docs: <a href="/
 const $ = id => document.getElementById(id);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
-function url() { return `/meters/${$('meter').value}/daily-usage?limit=${$('limit').value}`; }
+function url() {
+  const q = new URLSearchParams({limit: $('limit').value});
+  if ($('start').value) q.set('start', $('start').value);
+  if ($('end').value) q.set('end', $('end').value);
+  return `/meters/${encodeURIComponent($('meter').value.trim())}/daily-usage?${q}`;
+}
 function showCurl() {
   const key = $('key').value ? ` \\\n  -H "X-API-Key: ${$('key').value}"` : '';
   $('curl').textContent = `curl -i "${location.origin}${url()}"${key}`;
@@ -83,13 +95,15 @@ async function loadMeters() {
   const r = await fetch('/meters', {headers});
   if (!r.ok) return;
   const body = await r.json();
-  $('meter').innerHTML = body.meters.map(m => `<option>${m}</option>`).join('');
+  $('meters').innerHTML = body.meters.map(m => `<option value="${m}">`).join('');
   showCurl();
 }
 
 async function call() {
   document.querySelectorAll('.hop').forEach(h => h.classList.remove('on'));
   $('status').textContent = 'calling…'; $('status').className = 'muted';
+  $('h3t').textContent = 'runs the parameterised SQL'; $('h4t').textContent = tableLabel;
+  showCurl();
   $('h1').classList.add('on'); await wait(250); $('h2').classList.add('on');
   const t0 = performance.now();
   const headers = $('key').value ? {'X-API-Key': $('key').value} : {};
@@ -97,8 +111,16 @@ async function call() {
   const ms = Math.round(performance.now() - t0);
   const body = await res.json();
   const tr = body.trace || {};
-  if (tr.cache !== 'HIT') { $('h3').classList.add('on'); await wait(150); $('h4').classList.add('on'); }
-  $('h3t').textContent = tr.cache === 'HIT' ? 'skipped (cache hit)' : `${tr.source} · ${tr.query_ms} ms`;
+  // 400/401/422 are rejected inside FastAPI, before any SQL. A 404 means the query ran and found no rows.
+  const stoppedAtApi = !res.ok && res.status !== 404;
+  if (stoppedAtApi) {
+    $('h3t').textContent = `skipped: FastAPI rejected it (${res.status})`;
+    $('h4t').textContent = 'not touched';
+  } else {
+    if (tr.cache !== 'HIT') { $('h3').classList.add('on'); await wait(150); $('h4').classList.add('on'); }
+    $('h3t').textContent = res.status === 404 ? 'query ran, 0 rows'
+      : tr.cache === 'HIT' ? 'skipped (cache hit)' : `${tr.source} · ${tr.query_ms} ms`;
+  }
   await wait(150); $('h5').classList.add('on');
   $('h5t').textContent = `HTTP ${res.status} · ${ms} ms round trip`;
   $('status').textContent = `HTTP ${res.status} ${res.statusText} in ${ms} ms`;
@@ -146,9 +168,13 @@ function draw(rows) {
 }
 
 $('go').onclick = call;
-['meter', 'limit', 'key'].forEach(id => $(id).oninput = showCurl);
+['meter', 'limit', 'start', 'end', 'key'].forEach(id => $(id).oninput = showCurl);
 $('key').onchange = loadMeters;
-fetch('/health').then(r => r.json()).then(h => $('h4t').textContent = h.table + (h.mode === 'demo' ? ' (demo mode)' : ''));
+let tableLabel = '';
+fetch('/health').then(r => r.json()).then(h => {
+  tableLabel = h.table + (h.mode === 'demo' ? ' (demo mode)' : '');
+  $('h4t').textContent = tableLabel;
+});
 showCurl(); loadMeters();
 </script>
 </body>

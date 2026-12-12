@@ -61,12 +61,17 @@ def _fake_result(sql_text: str, params: dict) -> dict:
     time.sleep(0.05)
     if "DISTINCT meter_id" in sql_text:
         rows = [{"meter_id": f"M{i:06d}"} for i in range(1, 11)]
+    elif params["meter_id"] > "M000010":   # demo "table" only knows M000001..M000010, so others give a 404
+        rows = []
     else:
-        rng = random.Random(params.get("meter_id", ""))
-        end = date.today() - timedelta(days=1)
+        rng = random.Random(params["meter_id"])
+        end = min(params.get("end", date.max), date.today() - timedelta(days=1))
+        start = params.get("start", date.min)
         rows = []
         limit = int(re.search(r"LIMIT (\d+)", sql_text).group(1))
         for i in range(limit - 1, -1, -1):
+            if end - timedelta(days=i) < start:
+                continue
             imp = round(rng.uniform(6, 14), 3)
             exp = round(rng.uniform(0, 4), 3)
             rows.append({"meter_id": params.get("meter_id"), "reading_date": end - timedelta(days=i),
