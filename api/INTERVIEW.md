@@ -65,6 +65,26 @@ and reads in `system.access.table_lineage` joined by `statement_id`. Alert on p9
 move a data product to Lakebase only when measured QPS/latency needs it. That's a cost-and-complexity
 trade-off, not a default.
 
+## Five serving architectures compared (this PoC = Option 1)
+
+| Aspect | Option 1: Gold Delta + SQL Warehouse (Baseline) | Option 2: Gold MVs + SQL Warehouse | Option 3: Lakebase Synced Tables (Postgres) | Option 4: Hybrid (Lakebase + Gold MVs) | Option 5: S3 + DuckDB + FastAPI (Embedded OLAP) |
+|---|---|---|---|---|---|
+| **Core Architecture** | FastAPI queries Gold Delta tables over a SQL Warehouse. | FastAPI queries pre-computed Gold MVs over a SQL Warehouse. | Gold tables auto-sync to Lakebase Postgres; FastAPI queries Postgres. | FastAPI routes point lookups/writes to Lakebase; charts to Gold MVs. | DuckDB runs inside FastAPI, querying Parquet/Delta on S3 directly. |
+| **Read Latency** | ~500ms – 5s+ (runtime joins & file scans). | ~200ms – 1.5s uncached; <5ms with Redis/memory cache. | ~5ms – 15ms consistently (indexed B-tree lookups). | <15ms for device pages; ~300ms – 1s for analytics. | ~20ms – 150ms if cached on local NVMe/RAM; ~300ms – 2s cold over S3 HTTP range requests. |
+| **Write-Back Support** (UI notes, tags, alert acks) | Poor. Delta is slow for single-row writes. | Poor. MVs are read-only. | Excellent. Full transactional Postgres (INSERT/UPDATE). | Excellent. Handled natively by Lakebase. | None. S3 + DuckDB is strictly read-only for serving UI data. |
+| **Concurrency** (simultaneous UI users) | Low to Moderate. Bounded by SQL Warehouse queues. | Moderate. Scales with SQL Warehouse clusters. | Very High. Handles thousands of concurrent lookups. | Very High. Offloads UI traffic from SQL Warehouse. | Moderate. Bound by FastAPI container CPU/RAM & Uvicorn worker memory limits. |
+| **Complex Analytics** (fleet GROUP BY, 90-day trends) | Good. Handles large scans, slower on the fly. | Excellent. Heavy aggregations are pre-computed. | Poor to Moderate. Postgres slows on huge raw scans. | Excellent. Uses the best engine for each workload. | Very Good. Vectorized OLAP engine is fast on local/partitioned Parquet, though limited by single-node RAM. |
+| **Data Freshness** | Immediate upon Gold ETL commit. | Gold ETL + MV refresh schedule. | Gold ETL + sync lag (seconds to minutes). | Real-time for app state; Gold sync lag for telemetry. | Immediate on S3 read (unless cached locally on FastAPI disk/RAM, which adds cache TTL lag). |
+| **Storage & Compute Cost** | Low storage. High 24/7 SQL Warehouse cost. | Low extra storage. Often allows smaller SQL Warehouse. | Duplicated storage. Pay for Lakebase + sync pipeline. | Highest footprint. Pay for Lakebase + SQL Warehouse. | Lowest compute cost. Eliminates SQL Warehouse & Lakebase; pay only S3 GET requests + slightly larger FastAPI container RAM. |
+| **Operational Complexity** | Lowest. Single SQL connection in FastAPI. | Low. Manage MV refresh + single SQL connection. | Medium. Manage Synced Tables + 60-min OAuth tokens. | High. Two connection pools + query routing logic. | Medium-High. Must manage S3 credentials, Delta log/Parquet compatibility, local disk caching, and multi-worker RAM usage. |
+
+**Caveats to say out loud (an interviewer will probe these):**
+- Latencies are indicative orders of magnitude, not benchmarks. Measure your own (see the hops table above).
+- Option 1 "24/7 cost" applies only if you keep the warehouse warm for the API. Serverless auto-stops, but then the first user pays the cold start.
+- Option 5 bypasses Unity Catalog: reading S3 files directly means no UC grants, row filters/column masks or lineage on those reads. That is often the deciding argument against it in a governed (GDPR/PII) platform. DuckDB also needs its `delta` extension to read Delta correctly (raw Parquet reads ignore the transaction log and can return deleted rows).
+- Option 3's token lifetime (Lakebase OAuth tokens expire after about an hour) and synced-table modes (snapshot / triggered / continuous) should be checked in the current docs before quoting them.
+- **Default path:** start with Option 1 → add MVs (Option 2) when the same aggregations repeat → add Lakebase (Option 3/4) only when measured QPS or write-back needs it.
+
 ## Likely follow-up questions
 
 1. *How do you scale this to 1,000 requests/s?* → Stateless API behind a load balancer, autoscaling; pool

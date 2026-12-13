@@ -22,8 +22,30 @@ GOLD_TABLE = os.getenv("GOLD_TABLE", "workspace.sm_gold.fact_daily_consumption")
 if not re.fullmatch(r"[A-Za-z0-9_]+\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+", GOLD_TABLE):
     raise ValueError(f"GOLD_TABLE must be catalog.schema.table, got {GOLD_TABLE!r}")
 
-# Demo mode lets the app run before you have created a token: it returns fake rows, clearly labelled.
-DEMO_MODE = not (HOST and HTTP_PATH and TOKEN)
+# Where is this code running? That decides WHO the API is when it talks to Databricks.
+#   "app"  : inside a Databricks App. Databricks injects the app's own service principal
+#            (DATABRICKS_CLIENT_ID/SECRET) and the warehouse id. No token anywhere. (Production pattern.)
+#   "pat"  : on your laptop with api/.env. Uses YOUR personal access token.
+#   "demo" : no credentials at all. Returns fake rows, clearly labelled.
+WAREHOUSE_ID = os.getenv("DATABRICKS_WAREHOUSE_ID", "")
+if os.getenv("DATABRICKS_CLIENT_ID") and WAREHOUSE_ID:
+    AUTH_MODE = "app"
+    HTTP_PATH = f"/sql/1.0/warehouses/{WAREHOUSE_ID}"
+elif HOST and HTTP_PATH and TOKEN:
+    AUTH_MODE = "pat"
+else:
+    AUTH_MODE = "demo"
+DEMO_MODE = AUTH_MODE == "demo"
+
+
+def _auth_kwargs() -> dict:
+    """Credentials for sql.connect: service principal (OAuth M2M) in a Databricks App, else your token."""
+    if AUTH_MODE == "app":
+        from databricks.sdk.core import Config  # reads the env vars Databricks Apps injects
+        cfg = Config()
+        return {"server_hostname": cfg.host.replace("https://", "").rstrip("/"),
+                "credentials_provider": lambda: cfg.authenticate}
+    return {"server_hostname": HOST, "access_token": TOKEN}
 
 
 def run_query(sql_text: str, params: dict, request_id: str) -> dict:
@@ -36,9 +58,8 @@ def run_query(sql_text: str, params: dict, request_id: str) -> dict:
     t0 = time.perf_counter()
     # A new connection per request keeps the code simple. A real service keeps a pool (see INTERVIEW.md).
     with sql.connect(
-        server_hostname=HOST,
         http_path=HTTP_PATH,
-        access_token=TOKEN,
+        **_auth_kwargs(),
         user_agent_entry="smart-meter-api-poc",          # shows up as the client in Query History
     ) as conn:
         connect_ms = (time.perf_counter() - t0) * 1000
@@ -53,7 +74,7 @@ def run_query(sql_text: str, params: dict, request_id: str) -> dict:
 
     log.info("[%s] warehouse statement_id=%s rows=%d connect=%.0fms query=%.0fms",
              request_id, statement_id, len(rows), connect_ms, query_ms)
-    return {"rows": rows, "source": "sql_warehouse", "statement_id": statement_id,
+    return {"rows": rows, "source": f"sql_warehouse ({AUTH_MODE})", "statement_id": statement_id,
             "connect_ms": round(connect_ms), "query_ms": round(query_ms)}
 
 

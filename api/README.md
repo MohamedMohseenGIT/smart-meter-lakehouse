@@ -152,3 +152,49 @@ ORDER BY l.event_time DESC LIMIT 20;
    with an empty `entity_metadata`, linked to the query by `statement_id` (see the docs:
    https://docs.databricks.com/aws/en/admin/system-tables/lineage). Query tags (`app=meter-api`,
    `request_id=…`, set per statement in `warehouse.py`) make the request traceable end to end.
+
+## Part 5: run it as a Databricks App (Databricks is the machine, not your Mac)
+
+Same code, different machine. Databricks builds a container from `requirements.txt`, runs
+`uvicorn app:app` on serverless compute and adds HTTPS, workspace sign-in (SSO) and a **service
+principal** for the app. No token, no `.env`: `warehouse.py` sees `DATABRICKS_CLIENT_ID` and switches
+to `AUTH_MODE = "app"` (OAuth M2M). Defined as code in `resources/serving_api.app.yml` (app, warehouse
+resource, `GOLD_TABLE`) plus `api/app.yaml` (start command `uvicorn app:app --host 0.0.0.0 --port 8000`).
+
+| | On your Mac | As a Databricks App |
+|---|---|---|
+| Machine | your laptop | Databricks serverless container |
+| Start command | you run `uvicorn` | `config.command` in the bundle |
+| API → Databricks identity | your PAT (`.env`) | the app's own service principal |
+| Who can call it | anyone on localhost | signed-in workspace users |
+| Logs | your terminal | app page → **Logs** tab |
+| `/health` mode | `demo` or `pat` | `app` |
+
+**Steps (you run these; the CLI login is yours):**
+
+1. Sign in the CLI again if needed: `databricks auth login --host https://dbc-f32a645b-cff1.cloud.databricks.com`
+2. From the repo root: `databricks bundle deploy -t dev`. If it fails building the wheel with
+   "requires a different Python: 3.8", your shell's `python3` is conda base: run `conda deactivate` first.
+   (uploads `api/`; `.env` and `.venv` are gitignored, so not uploaded).
+3. Start it: `databricks bundle run meter_api -t dev`. It prints the app URL.
+4. **Give the app's service principal read access to the gold table** (once). Find its ID:
+   left sidebar **Compute → Apps** tab → your `…meter-api` app → **Authorization** (service principal
+   name and application ID). Then in the SQL editor:
+   ```sql
+   GRANT USE CATALOG ON CATALOG workspace TO `<app-sp-application-id>`;
+   GRANT USE SCHEMA ON SCHEMA workspace.dev_<your_user>_sm_gold TO `<app-sp-application-id>`;
+   GRANT SELECT ON TABLE workspace.dev_<your_user>_sm_gold.fact_daily_consumption TO `<app-sp-application-id>`;
+   ```
+   Least privilege: SELECT on one table, nothing else. The warehouse `CAN_USE` is granted by the bundle.
+5. Open the app URL → same page, same chart. `/docs` works too. `/health` shows `"mode":"app"`.
+6. Query History now shows the queries run **by the service principal**, not by you.
+
+Deployed 2026-12-13: `https://meter-api-7474660966211335.aws.databricksapps.com`. Measured from Belgium:
+first call ~5 s (warehouse warming up), then ~1.7 s on a cache miss (connect ~450 ms + query ~670 ms),
+~0.7 s on a cache hit (network + the Apps sign-in proxy). Unknown meter → 404, as on the laptop.
+
+Free Edition limits: up to 3 apps; an app auto-stops 24 h after start/deploy (just start it again);
+one 2X-Small warehouse. Stop it when done: `databricks apps stop <app-name>` or the **Stop** button.
+
+curl from your terminal now needs a bearer token (the app sits behind workspace sign-in), for example
+`curl -H "Authorization: Bearer $(databricks auth token --host https://dbc-f32a645b-cff1.cloud.databricks.com | jq -r .access_token)" https://<app-url>/health`.

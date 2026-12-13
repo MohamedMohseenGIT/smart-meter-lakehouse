@@ -76,7 +76,7 @@ def ui():
 @app.get("/health", tags=["ops"])
 def health():
     """Liveness check for load balancers. Deliberately does NOT call the warehouse (cheap and fast)."""
-    return {"status": "ok", "mode": "demo" if warehouse.DEMO_MODE else "databricks",
+    return {"status": "ok", "mode": warehouse.AUTH_MODE,
             "table": warehouse.GOLD_TABLE}
 
 

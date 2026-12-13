@@ -1,0 +1,32 @@
+# The serving API (api/) deployed as a Databricks App: Databricks builds the container from
+# api/requirements.txt, runs Uvicorn + FastAPI on serverless compute, and gives it HTTPS, SSO
+# and its own service principal. No token or .env is uploaded (.gitignore'd files are not synced).
+#   databricks bundle deploy -t dev
+#   databricks bundle run meter_api -t dev      # starts the app and prints its URL
+variables:
+  warehouse_id:
+    description: SQL warehouse the API queries (Free Edition has exactly one).
+    lookup:
+      warehouse: Serverless Starter Warehouse
+
+resources:
+  apps:
+    meter_api:
+      name: meter-api
+      description: Smart-meter serving API (FastAPI over the gold layer).
+      source_code_path: ../api
+      # The start command lives in api/app.yaml (a `command` here was ignored on deploy).
+      # This env list REPLACES the one in app.yaml (it does not merge), so every variable is set here.
+      config:
+        env:
+          - name: DATABRICKS_WAREHOUSE_ID
+            value: ${var.warehouse_id}
+          - name: GOLD_TABLE   # follows the bundle's schema name, so dev gets dev_<user>_sm_gold
+            value: ${var.catalog}.${resources.schemas.gold.name}.fact_daily_consumption
+          - name: CACHE_TTL_S
+            value: "60"
+      resources:
+        - name: sql-warehouse   # gives the app's service principal CAN_USE on the warehouse
+          sql_warehouse:
+            id: ${var.warehouse_id}
+            permission: CAN_USE

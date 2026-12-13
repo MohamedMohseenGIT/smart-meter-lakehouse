@@ -1,0 +1,3 @@
+# How Databricks Apps starts this API (ignored when you run uvicorn on your laptop).
+# Environment variables are set in resources/serving_api.app.yml (the bundle's env list replaces any here).
+command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]

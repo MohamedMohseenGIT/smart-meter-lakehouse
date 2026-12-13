@@ -14,4 +14,23 @@
   README Part 4, and whether `client_application` shows the `user_agent_entry`.
 - **Preview gotcha**: the app's preview runner can't read `~/Documents` (macOS privacy), so start uvicorn
   from a terminal and open `http://localhost:8000`.
-- **Next ideas**: connection pool, service principal (OAuth M2M), deploy as a Databricks App, Lakebase sync.
+- **Layers (3-tier)**:
+
+  | Layer | In this PoC | Language | Job |
+  |---|---|---|---|
+  | Frontend (presentation) | `static/index.html` in the browser | HTML + plain JavaScript (React in bigger apps) | show data, take clicks |
+  | Backend = API service (application) | Python runtime + Uvicorn (ASGI server) + FastAPI (framework) + `app.py` (our code) | Python | endpoints, validation, auth, cache, which SQL to run |
+  | Data layer | SQL Warehouse (compute) + gold Delta table on S3 (storage) | SQL | run the query, hold the data |
+
+  The **endpoint** is the FastAPI URL (`GET /meters/{id}/daily-usage`), not the warehouse. The warehouse
+  *backs* it. The browser never talks to the warehouse; only the backend does, with its own token.
+  "Backend" is relative: to FastAPI, the warehouse is its backing store (like Postgres to an app).
+  Interview line: "A FastAPI backend service is the serving layer. Its data layer is a Databricks SQL
+  Warehouse (compute) over gold Delta tables (storage)."
+- **Databricks App** (README Part 5): `resources/serving_api.app.yml` deploys `api/` with the bundle.
+  `AUTH_MODE` in `warehouse.py`: `app` (app's service principal, injected `DATABRICKS_CLIENT_ID`) / `pat` (.env) / `demo`.
+  Manual once: GRANT SELECT on the gold table to the app's service principal. Free Edition: 3 apps, 24 h auto-stop.
+  Deployed and verified 2026-12-13 (real rows, cache, 404). App SP `app-4x4d3d meter-api`, granted SELECT on the
+  dev gold table only. Gotchas: bundle `config.command` was ignored → start command is in `api/app.yaml`; bundle `config.env` REPLACES app.yaml env (keep all env in the bundle);
+  conda base python3 (3.8) breaks the wheel build → `conda deactivate` before `bundle deploy`.
+- **Next ideas**: connection pool, Lakebase sync, grant the SP via the bundle instead of manual SQL.
