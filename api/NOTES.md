@@ -36,5 +36,7 @@
 - **Releases**: `scripts/deploy_app_release.sh <tag> dev` deploys a GitHub tag (Git source + `resolved_commit`).
   Bundle can't hold a tag `git_source` (API: only with auto_deploy), so the bundle owns app + repo link + env,
   the script owns which release is live. Jobs UI shows branch + commit only (no tag name): release_v00 = 2e48462.
-  Deploy the bundle from `main` (clean checkout) so jobs show `main (<commit>)`.
+  One command per release: `scripts/cut_release.sh v01 dev` → branch `release/v01` from main + tag `release_v01`
+  (same commit) → bundle deploy from the branch (jobs show `release/v01 (<commit>)`) → app from the tag.
+  Branch and tag names differ on purpose (same name = ambiguous Git ref). Hotfix = PR into the release branch.
 - **Next ideas**: connection pool, Lakebase sync, grant the SP via the bundle instead of manual SQL.
