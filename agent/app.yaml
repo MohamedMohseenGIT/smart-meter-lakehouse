@@ -1,0 +1,14 @@
+# How Databricks Apps starts the chat UI. The app's own service principal runs every tool,
+# so its grants (see README "Chat app") decide what the agent can read.
+command: ["streamlit", "run", "app.py"]
+env:
+  - name: DATABRICKS_WAREHOUSE_ID
+    valueFrom: sql-warehouse          # app resource: gives the app CAN_USE on the warehouse
+  - name: LLM_ENDPOINT
+    valueFrom: llm                    # app resource: gives the app CAN_QUERY on the model endpoint
+  - name: GOLD_SCHEMA
+    value: workspace.dev_mailtomohseen_sm_gold
+  - name: KB_INDEX
+    value: workspace.dev_mailtomohseen_sm_ml.kb_chunks_index
+  - name: METER_API_URL
+    value: https://meter-api-7474660966211335.aws.databricksapps.com
