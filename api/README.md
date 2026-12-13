@@ -181,7 +181,9 @@ resource, `GOLD_TABLE`) plus `api/app.yaml` (start command `uvicorn app:app --ho
      (folder `api/`) with the bundle's settings, waits, and prints the deployed commit. The app's Source then
      shows GitHub + the tag, not a workspace folder. Rollback = the same command with the previous tag.
    - **Dev loop:** `databricks bundle run meter_api -t dev` uploads your *local* `api/` (uncommitted code).
-   Release flow: PR → merge to `main` → GitHub release (`release_vNN`) → bundle deploy from `main` → script.
+   Release flow: PR → merge to `main` → `scripts/cut_release.sh vNN dev`. It branches `release/vNN` from
+   `main`, tags it `release_vNN` (GitHub release), deploys the bundle from that branch (so every job's Git panel
+   shows `release/vNN (<commit>)`), then deploys the app from the tag.
 4. **Give the app's service principal read access to the gold table** (once). Find its ID:
    left sidebar **Compute → Apps** tab → your `…meter-api` app → **Authorization** (service principal
    name and application ID). Then in the SQL editor:
