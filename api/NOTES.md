@@ -33,4 +33,8 @@
   Deployed and verified 2026-12-13 (real rows, cache, 404). App SP `app-4x4d3d meter-api`, granted SELECT on the
   dev gold table only. Gotchas: bundle `config.command` was ignored → start command is in `api/app.yaml`; bundle `config.env` REPLACES app.yaml env (keep all env in the bundle);
   conda base python3 (3.8) breaks the wheel build → `conda deactivate` before `bundle deploy`.
+- **Releases**: `scripts/deploy_app_release.sh <tag> dev` deploys a GitHub tag (Git source + `resolved_commit`).
+  Bundle can't hold a tag `git_source` (API: only with auto_deploy), so the bundle owns app + repo link + env,
+  the script owns which release is live. Jobs UI shows branch + commit only (no tag name): release_v00 = 2e48462.
+  Deploy the bundle from `main` (clean checkout) so jobs show `main (<commit>)`.
 - **Next ideas**: connection pool, Lakebase sync, grant the SP via the bundle instead of manual SQL.
