@@ -30,7 +30,7 @@ packages = ["src/smartmeter"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "agent"]
 addopts = "-q"
 
 [tool.ruff]

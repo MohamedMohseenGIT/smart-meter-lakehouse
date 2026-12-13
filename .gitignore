@@ -13,3 +13,4 @@ spark-warehouse/
 metastore_db/
 derby.log
 local_landing/
+mlruns/

@@ -1,0 +1,9 @@
+# Same versions as tested on the laptop (Python 3.9); the Databricks App runtime installs these too.
+databricks-langchain==0.3.0
+langgraph==0.6.11
+langchain-core==0.3.86
+databricks-sql-connector==4.3.0
+databricks-vectorsearch==0.66
+mlflow==3.1.4
+requests
+streamlit
