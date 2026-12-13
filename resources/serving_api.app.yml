@@ -1,8 +1,18 @@
 # The serving API (api/) deployed as a Databricks App: Databricks builds the container from
 # api/requirements.txt, runs Uvicorn + FastAPI on serverless compute, and gives it HTTPS, SSO
-# and its own service principal. No token or .env is uploaded (.gitignore'd files are not synced).
-#   databricks bundle deploy -t dev
-#   databricks bundle run meter_api -t dev      # starts the app and prints its URL
+# and its own service principal.
+#
+# Two ways to put code in the app:
+#   RELEASE (prod-like): code comes from a GitHub release tag, never from a laptop.
+#       databricks bundle deploy -t dev                          # app definition, settings, grants
+#       scripts/deploy_app_release.sh release_v00 dev            # deploys that tag from GitHub
+#     Rollback = run the script with the previous tag.
+#   DEV LOOP: try uncommitted local code (uploads api/ from your laptop).
+#       databricks bundle run meter_api -t dev
+#
+# Why a script: Databricks refuses a tag-pinned `git_source` on app updates unless auto-deploy is on,
+# and we want releases to be deliberate (no deploy on every push). So the bundle owns the app and the
+# repo link; the script owns "which release is live".
 variables:
   warehouse_id:
     description: SQL warehouse the API queries (Free Edition has exactly one).
@@ -14,9 +24,13 @@ resources:
     meter_api:
       name: meter-api
       description: Smart-meter serving API (FastAPI over the gold layer).
-      source_code_path: ../api
+      source_code_path: ../api        # used by the dev loop (bundle run)
+      git_repository:                 # used by releases; public repo, so no Git credential needed
+        url: https://github.com/MohamedMohseenGIT/smart-meter-lakehouse
+        provider: gitHub
       # The start command lives in api/app.yaml (a `command` here was ignored on deploy).
       # This env list REPLACES the one in app.yaml (it does not merge), so every variable is set here.
+      # The release script reads this same list, so settings are defined only once.
       config:
         env:
           - name: DATABRICKS_WAREHOUSE_ID
