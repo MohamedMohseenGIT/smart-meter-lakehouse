@@ -78,6 +78,7 @@ flowchart LR
 | Glue → Databricks migration with parallel run | `legacy/`, `notebooks/40_migration_parallel_run.py`, `docs/migration.md` |
 | Feature engineering, ML, MLflow, UC model registry, validation | `src/smartmeter/features.py`, `notebooks/10_*`, ADR-0004 |
 | Batch scoring, drift monitoring, model serving | `notebooks/11_*`, `notebooks/13_*` |
+| Serving lakehouse data over a REST API (FastAPI + SQL Warehouse), request tracing | `api/` (see `api/README.md`, `api/INTERVIEW.md`) |
 | Anomaly detection with measured precision/recall | `notebooks/12_meter_anomaly_detection.py` |
 | GenAI: RAG, Vector Search, LLM evaluation, guardrails | `src/smartmeter/rag.py`, `notebooks/20_*`, `notebooks/21_*` |
 | BI and natural-language analytics | `dashboards/` (AI/BI dashboard, Genie space) |

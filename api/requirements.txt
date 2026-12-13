@@ -1,0 +1,6 @@
+# Versions chosen to work on Python 3.9 (the macOS system Python). Newer Python can use newer versions.
+fastapi>=0.115,<0.129
+uvicorn[standard]>=0.30,<0.40
+databricks-sql-connector>=4.0,<4.4
+python-dotenv>=1.0
+databricks-sdk>=0.30   # service-principal auth when running as a Databricks App
