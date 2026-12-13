@@ -176,7 +176,12 @@ resource, `GOLD_TABLE`) plus `api/app.yaml` (start command `uvicorn app:app --ho
 2. From the repo root: `databricks bundle deploy -t dev`. If it fails building the wheel with
    "requires a different Python: 3.8", your shell's `python3` is conda base: run `conda deactivate` first.
    (uploads `api/`; `.env` and `.venv` are gitignored, so not uploaded).
-3. Start it: `databricks bundle run meter_api -t dev`. It prints the app URL.
+3. Put code in the app, one of two ways:
+   - **Release (prod-like):** `scripts/deploy_app_release.sh release_v00 dev` deploys that **GitHub tag**
+     (folder `api/`) with the bundle's settings, waits, and prints the deployed commit. The app's Source then
+     shows GitHub + the tag, not a workspace folder. Rollback = the same command with the previous tag.
+   - **Dev loop:** `databricks bundle run meter_api -t dev` uploads your *local* `api/` (uncommitted code).
+   Release flow: PR → merge to `main` → GitHub release (`release_vNN`) → bundle deploy from `main` → script.
 4. **Give the app's service principal read access to the gold table** (once). Find its ID:
    left sidebar **Compute → Apps** tab → your `…meter-api` app → **Authorization** (service principal
    name and application ID). Then in the SQL editor:
